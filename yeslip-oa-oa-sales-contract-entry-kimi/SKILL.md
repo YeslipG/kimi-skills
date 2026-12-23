@@ -1,19 +1,20 @@
 ---
 name: yeslip-oa-oa-sales-contract-entry-kimi
 description: |
-  Use this skill whenever the user asks to enter, upload, or record a sales contract into the OA system / 销售合同台账 / 合同台账, especially when they provide a contract PDF or say to follow the same OA contract entry process. This skill extracts contract fields from the attachment, opens the logged-in OA page via Kimi WebBridge, fills the new sales contract ledger form, uploads the contract attachment, verifies every required field, and stops before final save unless the user explicitly asks to save.
+  Use this skill whenever the user asks to enter, upload, or record a sales contract into the OA system / 销售合同台账 / 合同台账, especially when they provide a contract PDF or say to follow the same OA contract entry process. This skill extracts contract fields from the attachment, opens the logged-in OA page via OpenCode Browse (fallback: Kimi WebBridge), fills the new sales contract ledger form, uploads the contract attachment, verifies every required field, and stops before final save unless the user explicitly asks to save.
   当用户需要将销售合同录入OA系统"销售合同台账"、上传合同附件、或按相同流程录入合同时，必须使用此skill。即使只说"录合同"、"传合同"、"合同台账"也应触发。
 ---
 
-# OA Sales Contract Entry (Kimi WebBridge Edition)
+# OA Sales Contract Entry (OpenCode Browse primary / Kimi WebBridge fallback)
 
-Use this skill to 录入新销售合同到 OA 的"销售合同台账". The goal is speed with verification: extract once, fill by stable WebBridge controls, verify the form, and avoid final submission unless explicitly approved.
+Use this skill to 录入新销售合同到 OA 的"销售合同台账". The goal is speed with verification: extract once, fill via OpenCode Browse on the user's real Edge, verify the form, and avoid final submission unless explicitly approved. Kimi WebBridge is kept only as fallback.
 
-> **Prerequisite**: Kimi WebBridge daemon must be running. Check status first:
-> ```bash
-> ~/.kimi-webbridge/bin/kimi-webbridge status
+> **Prerequisite（首选 OpenCode Browse）**：先确认 Browse 就绪（本机 Edge 扩展已安装并配对）：
+> ```powershell
+> python C:\Users\yesli\.agents\skills\yeslip-oa-oa-sales-contract-entry-kimi\scripts\browse_ready.py
 > ```
-> If not healthy, read `kimi-webbridge` skill's `references/operations.md` to install/start.
+> 退出码 0（Relay running、extension connected、browser = Edge）才继续；relay 未运行时脚本会自动后台拉起。若失败，先看 `browse status` 并确认用户 Edge 已打开、browse 扩展已启用/配对。
+> **仅当 OpenCode Browse 不可用或实际步骤失败时**，才回退 Kimi WebBridge：加载 `kimi-webbridge` Skill，检查 `~/.kimi-webbridge/bin/kimi-webbridge status`（需 `running:true` 且 `extension_connected:true`），异常按 `kimi-webbridge` 的 `references/operations.md` 处理；最终汇报注明回退原因。
 
 ---
 
@@ -78,68 +79,46 @@ If the OA field label is `金额(万元)`, convert yuan to ten-thousand yuan. Ex
 - Prepare a small field checklist before opening OA.
 - If a required value is ambiguous, stop and ask before browser entry.
 
-### Step 2: Open OA via Kimi WebBridge
+### Step 2: Open OA via OpenCode Browse（Kimi WebBridge 备用）
 
-Use a dedicated session (e.g., `"session":"oa-contract"`) to isolate operations.
+使用一个本任务的命名标签 `oa-contract`（标签组 `"OA销售合同"`）隔离操作：
 
-**Navigate to OA portal** (always use `newTab:true` on first call):
-
-```bash
-curl -s -X POST http://127.0.0.1:10086/command \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "action":"navigate",
-    "args":{"url":"http://114.116.12.172:8899/wui/index.html#/main/portal/portal-10-15?menuIds=0,10&menuPathIds=0,10&_key=7um3hj","newTab":true},
-    "session":"oa-contract"
-  }'
+```powershell
+browse tabs new --id oa-contract --group "OA销售合同" --url "http://114.116.12.172:8899/wui/index.html#/main/portal/portal-10-15?menuIds=0,10&menuPathIds=0,10&_key=7um3hj" --keepOpen
 ```
 
-If a tab titled `合同台账` or `销售合同台账` is already open and it is the sales contract ledger list, reuse it via `find_tab`:
-
-```bash
-curl -s -X POST http://127.0.0.1:10086/command \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "action":"find_tab",
-    "args":{"url":"114.116.12.172:8899","active":true},
-    "session":"oa-contract"
-  }'
-```
-
-If not logged in, tell the user to log in first and then continue.
+- 已有同名标签时 `browse tabs new --id` 会直接返回已有标签、不重新跳转；需要刷新用 `browse navigate --tab oa-contract --url "<url>"`。用 `browse tabs --group "OA销售合同"` 查看本任务标签。
+- 若用户已在 Edge 打开 OA 页面并希望复用原标签：请用户点击该标签上的 browse 扩展按钮把标签借给代理（`browse tabs` 会列出 lent tab），不要控制用户未借出的标签；否则直接新开后台标签即可共享用户 Edge 的登录态。
+- 若未登录，让用户先在该 Edge 窗口登录，再继续。
 
 ### Step 3: Enter the sales contract ledger
 
-- Use `snapshot` to read the page and locate the right-side `销售合同台账` shortcut or the existing `合同台账` tab.
-- Click it with `click` using its `@e` ref from snapshot.
-- If a modal says the previous page/project will auto-exit, click `确定`.
-- On the ledger list page, use `snapshot` again, then `click` the top-right `新建` button.
+- 用 `browse snapshot --tab oa-contract` 读取页面，找到右侧 `销售合同台账` 快捷入口或已有 `合同台账` 标签页（`browse tabs --group "OA销售合同"` 查看是否已打开）。
+- 用 `browse click --tab oa-contract --ref <snapshot ref>` 或 `--selector <CSS/Playwright 选择器>` 点击；如弹窗提示上一步页面/工程将自动退出，点击 `确定`。
+- 在台账列表页再次 `browse snapshot --tab oa-contract`，点击右上角 `新建` 按钮。
+- 复杂弹窗/组件点击无效时，可用 `python scripts/browse_eval.py oa-contract <js文件>`（内部 `browse eval --tab oa-contract --world main`）执行 `selector.click()` 或在主世界等待并点选；不要用地址栏 `javascript:`，不要把多步弹窗拆开处理。
 
 **进入干净的新建页**：
-- 进入新建表单后，确认页面标题是 `合同台账`，且是空白表单。
+- 进入新建表单后，确认页面标题是 `合同台账`，且是空白表单（用 `browse snapshot --tab oa-contract` 或 `browse eval` 读页面）。
 - 如果页面上已有残留附件、残留字段、弹窗未关闭，**直接退出当前新建页，重新从列表点 `新建`**。
 
 ### Step 4: Upload the attachment first
 
 **必须第一步就做，顺序不能变。**
 
-- Use `snapshot` to locate the `上传附件` / `选择文件` control.
-- Use `upload` with the exact provided contract file path:
+- 用 `browse snapshot --tab oa-contract` 或 `browse eval` 定位 `上传附件` / `选择文件` 控件，确认目标 `input[type="file"]` 的 CSS 选择器/id（页面可能有多个隐藏 file input，选属于“上传附件”的那个）。
+- 用 Browse 上传（精确文件、一次一个）：
 
-```bash
-curl -s -X POST http://127.0.0.1:10086/command \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "action":"upload",
-    "args":{"selector":"@eX","files":["/absolute/path/to/contract.pdf"]},
-    "session":"oa-contract"
-  }'
+```powershell
+browse upload --tab oa-contract --selector "<file input 的 CSS 选择器>" --files "<绝对路径>"
 ```
+
+- 文件必须位于 Browse 文件根目录（桌面、下载、文档、`D:\DaliyWork`、`D:\YeslipW`）；不在其中时先复制到桌面/对应根目录再上传。Browse 会自动触发真实 input/change 事件，不需要扩展“允许访问文件 URL”。只有回退 Kimi WebBridge 时才使用其 `upload`（旧命令见文末备用方案）。
 
 > ⚠️ **Upload rules**:
 > - Upload exactly the provided contract file. Do not rename, do not upload other files.
 > - Avoid selecting multiple files. Do not use `Ctrl+A` in the file dialog.
-> - After upload, use `snapshot` to verify the attached filename and size row appears before filling the rest.
+> - After upload, use `browse snapshot --tab oa-contract` / `browse eval` to verify the attached filename and size row appears before filling the rest.
 > - **注意**：OA 可能仍显示 `选择文件: 未选择任何文件`，这不代表失败。只要附件列表里出现了正确的文件名和大小，就认为附件已上传成功。
 > - If extra files are accidentally attached, **当前表单不能继续用，必须退出重新新建**.
 
@@ -158,7 +137,7 @@ curl -s -X POST http://127.0.0.1:10086/command \
 9. **份数**：`2`。
 10. **合同说明**：PDF 文件名。
 
-Use `fill` for text inputs and `click` for dropdowns/combos. Always `snapshot` first to get current `@e` refs.
+Use `browse fill` for text inputs and `browse click`/`browse eval` for dropdowns/combos/搜索弹窗. Always `browse snapshot --tab oa-contract` first to get current refs（页面变化后 ref 失效，需重新 snapshot）. 可对普通文本/金额/份数使用 `browse fill` 或 `browse type`，对需要失焦校验的字段再用 `browse press --tab oa-contract --key Tab` 并读回；复杂弹窗（甲方/乙方/合同类型）可在 main world 用 `python scripts/browse_eval.py oa-contract <js文件>` 一次脚本完成“打开→等待→点选→读回”。
 
 | OA field | Value | How to fill |
 |---|---|---|
@@ -178,27 +157,28 @@ Use `fill` for text inputs and `click` for dropdowns/combos. Always `snapshot` f
 
 ### Step 6: Verify and stop
 
-- Take a screenshot via the helper script for visual verification:
+- 用 Browse 截图做视觉核对（路径需在 Browse 文件根目录内，如桌面）：
 
-```bash
-bash "C:/Users/yesli/.agents/Skills/kimi-webbridge/scripts/screenshot.sh" -s oa-contract
+```powershell
+browse screenshot --tab oa-contract --fullPage --path "C:\Users\yesli\Desktop\销售合同录入_核对.png"
 ```
 
-- Use `Read` tool to view the screenshot and confirm every required value.
+- 用图片读取工具查看截图，并用 `browse snapshot --tab oa-contract` / `browse eval` 读回各必填字段，确认每一项正确。
 - Tell the user the form is filled and not saved.
-- **Only** click 保存 / 保存并新建 if the user explicitly asks to save.
+- **Only** click 保存 / 保存并新建 if the user explicitly asks to save（用 `browse click --tab oa-contract --ref ...` 或 `browse eval` 点击，并等待页面响应）。
 
 ---
 
-## Browser control guidance (Kimi WebBridge)
+## Browser control guidance (OpenCode Browse)
 
-Always prefer `snapshot` + `@e` refs over raw CSS selectors — `@e` refs survive CSS class hash changes.
+Always prefer `browse snapshot --tab oa-contract` + refs over raw CSS selectors — refs cache elements by role/text and survive CSS class hash changes; after navigation/rerender, re-snapshot.
 
-- **For combo boxes** (合同单位, 合同年份, 文件类型): `click` to expand, `snapshot` to read options, `click` the exact `@e` row.
-- **For 合同类型**: the field may open a search/list popup. Use `snapshot` to read rows, then `click` the `销售合同` row. If the popup has no obvious OK button, clicking the full row may directly return the value.
-- **If focus is lost**: use `find_tab` with `active:true` to re-activate the OA tab.
-- **Before final verification**: use `snapshot` to ensure all fields are readable.
+- **For combo boxes** (合同单位, 合同年份, 文件类型): `browse click` to expand, `browse snapshot` to read options, `browse click` the exact option row（或 main world `browse_eval.py` 一次脚本完成展开+等待+点选）.
+- **For 合同类型**: the field may open a search/list popup. Use `browse snapshot` to read rows, then click the `销售合同` row (`browse click --tab oa-contract --ref ...` or `--clickCount 2` for a double-click). If the popup has no obvious OK button, clicking the full row may directly return the value.
+- **If the tab is lost/closed**: `browse tabs --group "OA销售合同"`；没有就 `browse tabs new --id oa-contract --group "OA销售合同" --url "<门户>" --keepOpen` 重新进入并从干净新建页开始；不要操作其他用户标签。
+- **Before final verification**: use `browse snapshot --tab oa-contract`（或 `browse eval`）读回所有字段。
 - **Do not rely on one snapshot** after window changes; re-query with fresh `snapshot`.
+- 需要真实输入事件的字段（如 wf-input 金额/份数/省份）：优先 `browse fill` 或 `browse type`，再 `browse press --tab oa-contract --key Tab` 失焦并读回确认值未被清空。
 
 ---
 
@@ -230,16 +210,16 @@ Always prefer `snapshot` + `@e` refs over raw CSS selectors — `@e` refs surviv
 ### 3. 弹窗选项点击不生效
 
 **处理**：
-- 先确认弹窗确实在前台。
-- 对精确匹配的 `DataItem` 行尝试双击。
-- 如果仍不生效，按 `Esc` 关闭弹窗，再重新打开该字段选择。
-- 不要用浏览器地址栏执行脚本，容易被 Chrome 当成搜索并离开 OA 页面。
+- 先确认弹窗确实在前台（`browse snapshot --tab oa-contract`）。
+- 对精确匹配的 `DataItem` 行尝试双击（`browse click --tab oa-contract --ref <ref> --clickCount 2`）或在 main world 用 `browse_eval.py` 执行点击。
+- 如果仍不生效，按 `Esc`（`browse press --tab oa-contract --key Escape`）关闭弹窗，再重新打开该字段选择。
+- 不要用浏览器地址栏执行脚本，容易被 Edge 当成搜索并离开 OA 页面。
 
 ### 4. 浏览器跳走或标签页混乱
 
 **处理**：
-- 先找标题为 `销售合同台账` 或 `合同台账` 的标签页。
-- 如果没有，就从 OA 门户重新进入。
+- 先 `browse tabs --group "OA销售合同"` 找标题为 `销售合同台账` 或 `合同台账` 的标签页。
+- 如果没有，就 `browse tabs new --id oa-contract --group "OA销售合同" --url "<门户>" --keepOpen` 从 OA 门户重新进入。
 - 如果当前新建表单状态不确定，直接回列表重新新建。
 
 ---
@@ -249,10 +229,16 @@ Always prefer `snapshot` + `@e` refs over raw CSS selectors — `@e` refs surviv
 - The right-side portal shortcut may not show `销售合同台账` at first. If a `合同台账` tab is already open, using `find_tab` + `click` is faster.
 - The contract type selector may show a modal titled `合同类型`; rows can include `外购合同`, `销售合同`, `销售采购合同`. Choose exactly `销售合同`, not `销售采购合同`.
 - The form may visually show a file input text like `选择文件: 未选择文件` even after upload; trust the uploaded attachment row above it if the filename and size are visible.
-- Screen scaling does not affect WebBridge `@e` refs, but always verify via screenshot if coordinates were ever used.
+- Screen scaling does not affect Browse snapshot refs, but always verify via screenshot (`browse screenshot --tab oa-contract --fullPage --path "..."`) if coordinates were ever used.
 - **填表顺序是硬性要求**：附件 → 合同类型 → 合同单位 → 其他字段。任何顺序错误都可能导致字段联动清空。
 
 ---
+
+## 备用方案：Kimi WebBridge（仅 OpenCode Browse 不可用或步骤失败时）
+
+1. 调用 Skill 工具加载 `kimi-webbridge`，检查 `~/.kimi-webbridge/bin/kimi-webbridge status`（需 `running:true` 且 `extension_connected:true`）；异常按 kimi-webbridge skill 处理。
+2. 原命令：`navigate`（`newTab:true`，session `oa-contract`）；`find_tab` 复用已打开的 `合同台账` 标签；`snapshot`/`click`/`fill`/`upload`（`curl -s -X POST http://127.0.0.1:10086/command -H 'Content-Type: application/json' -d '{"action":"...","args":{...},"session":"oa-contract"}'`）；截图 `bash "C:/Users/yesli/.agents/Skills/kimi-webbridge/scripts/screenshot.sh" -s oa-contract`。
+3. 所有“必须遵守的核心规则 / 填表顺序 / 出错恢复规则 / 验收标准 / UI Automation reference”保持不变；最终汇报注明“OpenCode Browse 不可用，使用 Kimi WebBridge 备用方案”。
 
 ## UI Automation reference (supplementary)
 

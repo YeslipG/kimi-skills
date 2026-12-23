@@ -21,7 +21,7 @@ Generate formatted quotation documents for two company versions: **北京国华*
 - **北京国华 / 国华** -> Use template: `C:/Users/yesli/Desktop/2026项目/260426进行中/260402段王报价单99000/国华/260402报价单模板段王-国华.docx`
 - **南通厚普 / 厚普** -> Use template: `C:/Users/yesli/Desktop/2026项目/260426进行中/260402段王报价单99000/厚普/260402报价单模板段王-厚普.docx`
 
-If the user does not specify a company, ask which one to use. Do not guess.
+If the user does not specify a company, ask which one to use. Do not guess. (Exception: in auto-permission mode where asking is forbidden, fall back to the project default **北京国华** per the user's AGENTS.md rule 2, and state this assumption in the reply.)
 
 If the template file is missing, fall back to the **Layout Rules** below and build a clean single-page table from scratch.
 
@@ -59,11 +59,78 @@ If the source is an old `.doc` file, use Word COM (`win32com.client`) or `antiwo
 
 **Formatting rules:**
 
-- Use **Microsoft YaHei** consistently for Chinese text.
+- **Font: 全文统一宋体**（用户确认偏好，2026-11 起）。标题/公司名等大字号元素沿用模板原有字号，只统一字体名。
 - Format **all monetary values** with thousands separators and two decimals (e.g. `12,000.00`).
 - Keep numbers right-aligned or centered per the template.
 - Do not insert any logo.
-- Respect the template's existing fonts, borders, and table structure.
+- Respect the template's existing borders, table structure and column widths.
+
+### Font Handling (Mandatory — 字体问题是最容易翻车的地方)
+
+1. **任何新建或改写的 run 都必须显式设置 eastAsia 字体**，否则中文会回退到文档主题字体（等线/DengXian），与数字的西文字体不一致，PDF 预览和 Word 里看起来"有的字是宋体有的不是"。一律用这个 helper：
+
+   ```python
+   from docx.oxml.ns import qn
+
+   def set_run_font(run, name='宋体', size=None, bold=None):
+       run.font.name = name
+       rPr = run._element.get_or_add_rPr()
+       rFonts = rPr.find(qn('w:rFonts'))
+       if rFonts is None:
+           rFonts = rPr.makeelement(qn('w:rFonts'), {})
+           rPr.insert(0, rFonts)
+       for attr in ('w:ascii', 'w:hAnsi', 'w:eastAsia', 'w:cs'):
+           rFonts.set(qn(attr), name)
+       if size is not None:
+           run.font.size = Pt(size)
+       if bold is not None:
+           run.font.bold = bold
+   ```
+
+2. **替换单元格文本必须清掉全部 run 再新增**，禁止 `p.runs[0].text = xxx`（其余 run 残留会导致文字叠影，实际踩坑：合计显示成 `12,565.001`、发件单位变成`北京国华技术有限公司北京国华技术有限公司`）。用 helper：
+
+   ```python
+   def set_cell_text(cell, text, font='宋体', size=None):
+       for p in cell.paragraphs[1:]:
+           p._element.getparent().remove(p._element)
+       p = cell.paragraphs[0]
+       for r in list(p.runs):
+           r._element.getparent().remove(r._element)
+       run = p.add_run(text)
+       set_run_font(run, font, size)
+       return run
+   ```
+
+3. **改完全文后做一次字体兜底遍历**（模板原有段落、表格里未被改写的 run 仍是旧字体）：
+
+   ```python
+   for p in doc.paragraphs:
+       for r in p.runs: set_run_font(r, '宋体')
+   for t in doc.tables:
+       for row in t.rows:
+           for c in row.cells:
+               for p in c.paragraphs:
+                   for r in p.runs: set_run_font(r, '宋体')
+   ```
+
+   注意兜底遍历时不要覆盖已设置的字号（`size=None`），只统一字体名。
+
+### Item Row Conventions
+
+- 克隆模板行用 `copy.deepcopy(row._tr)` 插入到合计行之前；填充列为：序号 | 产品名称 | 规格型号 | 单位 | 数量 | 单价 | 金额 | 备注。
+- **克隆的行必须删除继承的 `w:trHeight`**，否则行高过大、十几行的配件表直接溢出成 2 页：
+
+  ```python
+  def clear_row_height(row):
+      trPr = row._tr.find(qn('w:trPr'))
+      if trPr is not None:
+          h = trPr.find(qn('w:trHeight'))
+          if h is not None:
+              trPr.remove(h)
+  ```
+
+- **来源是配件订货清单（列：订货号/名称/单位/数量/备注）时：规格型号列填订货号**（如 `YT06-001`），材质/说明放备注列（用户 2026-11-11 确认此版式）。
+- 改完条目后顺手重新编号序号列，再更新合计行。
 
 ### Step 4: Layout Quality Gate (Mandatory)
 
@@ -97,7 +164,7 @@ To fix overflows, adjust column widths (`table.columns[i].width`), shrink long t
 
 ### Step 5: Deliver
 
-- Save final file to `D:/Kimi/output/报价单_<公司>_<客户简称>.docx`.
+- Save final file to `D:/DaliyWork/报价单_<公司>_<客户简称>.docx`（用户工作目录；`D:/Kimi/output/` 只用于临时 PDF 预览）。
 - Copy it to the desktop: `C:/Users/yesli/Desktop/报价单_<公司>_<客户简称>.docx`.
 - Verify the desktop copy exists and has the same byte size as the output copy.
 - Tell the user the desktop path and the total amount.
@@ -119,6 +186,8 @@ If you cannot use a template, build a single-page A4 DOCX with:
 - **Do not build from scratch when a template exists.** The template already has the company format, fonts, and margins.
 - **Do not skip the PDF preview.** Visual inspection catches layout problems that text extraction cannot.
 - **Do not deliver until the file is on the desktop** per project rules.
+- **Word COM 导出 PDF 前，先删除同名旧 PDF 并确认没有残留的 WINWORD 进程**，否则 `ExportAsFixedFormat` 报"无法保存此文件，因为它为只读文件"（实际踩坑）。排查顺序：删旧 PDF → `tasklist | grep WINWORD` → 必要时 `taskkill //F //IM WINWORD.EXE` → 重试。
+- **修改已交付过的 docx 后，桌面副本必须重新覆盖并比对字节数**，不要只更新一处。
 
 ## Example Notes Block
 

@@ -55,7 +55,7 @@ When a screenshot is provided, carefully read all visible text:
 
 4. **Find special requirements text**
 
-5. **Find file number** if present
+5. **Find file number** if present (if absent, generate one automatically per the rule below)
 
 ## Step 3: Determine User Company (使用方)
 
@@ -78,7 +78,7 @@ The form MUST have exactly 17 rows and 9 columns (A through I). Do not add extra
 |-----|---------|-------------|-----------|-----------|
 | 1 | Company name "南通厚普机械科技有限公司" | A1:I1 | 22pt宋体 | center, center |
 | 2 | Form title "生产任务派工单" | A2:I2 | 18pt宋体 | center, center |
-| 3 | "文件编号" label / blank value / "发放日期" label / blank value | A3 alone, B3:D3, E3:F3, G3:I3 | 14pt宋体 | label: left,center; date labels: center,center |
+| 3 | "文件编号" label / value (auto-generated if absent) / "发放日期" label / blank value | A3 alone, B3:D3, E3:F3, G3:I3 | 14pt宋体 | label: left,center; date labels: center,center |
 | 4 | "使用方" label / blank value / "完成日期" label / blank value | A4 alone, B4:D4, E4:F4, G4:I4 | 14pt宋体 | label: center,center; date labels: center,center |
 | 5 | Header: "序号"/"名称"/"数量"/"单位" + "备注" + A5:A13 merged | B5,C5,D5,E5,F5:I5, A5:A13 | 14pt宋体 | headers left,center; 备注 center,center |
 | 6-15 | 10 data rows with sequence 1-10 | F6:I6 through F15:I15 (remarks merged per row) | 14pt宋体 | sequence left,center |
@@ -131,7 +131,7 @@ Map extracted data to form fields:
 |-----------|----------------|-------------|
 | Header company | A1:I1 | Always "南通厚普机械科技有限公司" |
 | File number label | A3 | Always "文件编号" (left-aligned) |
-| File number value | B3:D3 | From screenshot (leave blank if not found) |
+| File number value | B3:D3 | From screenshot; if not found, auto-generate per the 文件编号 rule below |
 | Issue date label | E3:F3 | Always "发放日期" (center-aligned) |
 | Issue date value | G3:I3 | From screenshot (leave blank if not found) |
 | User label | A4 | Always "使用方" (center-aligned) |
@@ -149,9 +149,20 @@ Map extracted data to form fields:
 
 Fill data rows sequentially starting from row 6. Leave unused rows blank.
 
+### 文件编号 Generation Rule (文件编号生成规则)
+
+- When the source material does NOT contain a file number (文件编号), do NOT leave B3 blank.
+- Auto-generate the file number from the **current generation time** as a 10-digit pure number: `YYMMDDHHmm` (year, month, day, hour, minute, all two digits).
+  - Example: generated at 2026-11-13 11:03 → `2611131103`
+- Write it as a **text string** so it displays exactly as digits without reformatting.
+- If the source material DOES provide a file number, use the source value and skip auto-generation.
+
 ## Step 6: Save Output
 
 - Save as `.xlsx` format
+- **File naming rule**: `生产任务派工单-<使用方简写>-<文件编号>.xlsx`（文件编号即 B3 的 `YYMMDDHHmm`）。
+- **使用方定义**：合同中的需方 / 采购方 / 甲方 / 买受人（买方一侧）；与表单 B4 使用方字段一致。
+- **使用方简写规则**：取使用方公司简称的拼音首字母（小写）——去掉名称开头的省/市等地区部分，从地区后的名称中取 2–4 个代表汉字（不纳入"机械""科技""有限公司"等通用词），取拼音首字母。示例：`黑龙江鹏程生化有限公司` → 去"黑龙江"取"鹏程" → `pc`；`山西泽晟源科技有限公司` → `zsy`。
 - Sheet name: "派工单"
 - Ensure all cells remain editable (no protection)
 - No formulas; use static values only

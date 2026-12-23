@@ -1,6 +1,6 @@
 # Edge 快速路径与已验证脚本
 
-本文件用于本机 Edge + `kimi-webbridge`。目标是把每份合同的浏览器调用压缩为“合同关联一次、付款信息一次、截图一次、提交一次、已办核验一次”，同时保留精确匹配和读回校验。
+本文件用于本机 Edge + OpenCode Browse（首选；Kimi WebBridge 备用）。目标是把每份合同的浏览器调用压缩为“合同关联一次、付款信息一次、截图一次、提交一次、已办核验一次”，同时保留精确匹配和读回校验。
 
 ## 固定地址
 
@@ -16,11 +16,11 @@ http://114.116.12.172:8899/wui/index.html#/main/portal/portal-10-15
 http://114.116.12.172:8899/spa/workflow/static4form/index.html?_rdm=1677035146187#/main/workflow/req?iscreate=1&workflowid=108&isagent=0&beagenter=0&f_weaver_belongto_userid=&f_weaver_belongto_usertype=0&menuIds=1,12&menuPathIds=1,12&preloadkey=1677035146187&timestamp=1677035146187&_key=prfqcd
 ```
 
-首次没有可用创建页时，用 `navigate` 打开一次销售付款创建页。后续合同复用该标签：提交后页面仍保留时，在当前标签原地 `navigate` 到同一创建地址，刷新为空白表单后继续；不要为每份合同设置 `newTab:true`，也不要重开首页。若创建页自动关闭，复用本任务已有标签进入创建页。若 OA 后续更新导致该地址无权限，回已有门户读取「销售付款」快捷入口配置里的 `link`，不要反复尝试点击。
+首次没有可用创建页时，在新后台标签打开一次（`browse tabs new --id oa-pay --group "OA销售付款" --url "<创建地址>" --keepOpen`；已有同名标签时 `browse navigate --tab oa-pay --url "<创建地址>"`）。门户放在另一个命名标签 `oa-portal`：`browse tabs new --id oa-portal --group "OA销售付款" --url "http://114.116.12.172:8899/wui/index.html#/main/portal/portal-10-15" --keepOpen`。后续合同复用同一创建标签：提交后页面仍保留时，`browse navigate --tab oa-pay --url "<创建地址>"` 原地刷新为空白表单；不要为每份合同新开标签或重开首页。若创建页自动关闭，用 `browse tabs new --id oa-pay --group "OA销售付款" --url "<创建地址>" --keepOpen` 重新打开同名标签。若 OA 后续更新导致该地址无权限，回 `oa-portal` 读取「销售付款」快捷入口配置里的 `link`，不要反复尝试点击。
 
 ## 合同关联模板
 
-把 `__CONTRACT_NO__` 替换为文件名开头的 GHI 编号，把 `__SALES_CONTRACT_NO__` 替换为文件名中的 BGJ 编号；若文件名没有 BGJ 编号，可替换为空字符串。将整段作为 WebBridge `evaluate` 的 `code` 执行。
+把 `__CONTRACT_NO__` 替换为文件名开头的 GHI 编号，把 `__SALES_CONTRACT_NO__` 替换为文件名中的 BGJ 编号；若文件名没有 BGJ 编号，可替换为空字符串。保存为 UTF-8 `.js` 文件，用 `python scripts/browse_eval.py oa-pay <js文件>` 执行（内部 `browse eval --tab oa-pay --world main --timeout 120000`）；仅 Kimi WebBridge 备用时，才把整段作为 `evaluate` 的 `code` 执行。
 
 该脚本只关联合同和读到款，不选择付款内容、不提交。返回 `earlyPass:false` 时立即停止本单。
 
@@ -104,7 +104,7 @@ http://114.116.12.172:8899/spa/workflow/static4form/index.html?_rdm=167703514618
 
 ## 付款信息模板
 
-仅在合同关联模板返回 `earlyPass:true` 后执行。替换 `__PAYMENT_RATIO__` 和 `__REMARK__`。该脚本选择到货款、写备注、按稳定异步顺序设置比例，并读回所有关键值；不会点击提交。
+仅在合同关联模板返回 `earlyPass:true` 后执行。替换 `__PAYMENT_RATIO__` 和 `__REMARK__`，同样保存为 UTF-8 `.js` 文件并用 `python scripts/browse_eval.py oa-pay <js文件>` 执行（Kimi 备用时才作为 `evaluate` 的 `code`）。该脚本选择到货款、写备注、按稳定异步顺序设置比例，并读回所有关键值；不会点击提交。
 
 ```javascript
 (async () => {
@@ -196,6 +196,6 @@ http://114.116.12.172:8899/spa/workflow/static4form/index.html?_rdm=167703514618
 
 ## 已办核验模板
 
-提交后切换回本任务已有门户标签，整页 `navigate` 刷新，再读取流程链接；不要重新打开首页。核验后返回已有销售付款标签，原地刷新并继续下一份。不要只做字符串包含匹配，因为 `0.8` 会误中 `0.888`。提取标题中的金额并转为数值，同时核对申请人、日期、收款单位和新记录时间；不要把历史同金额记录当作本单。
+提交后切回本任务已有的门户标签 `oa-portal`，整页刷新（`browse navigate --tab oa-portal --url "http://114.116.12.172:8899/wui/index.html#/main/portal/portal-10-15" --ignoreCache`；Kimi 备用时用对应 session 的 navigate 刷新），再用 `python scripts/browse_eval.py oa-portal <js文件>` 或 `browse snapshot --tab oa-portal` 读取流程链接；不要重新打开首页。核验后返回 `oa-pay`，原地刷新并继续下一份。不要只做字符串包含匹配，因为 `0.8` 会误中 `0.888`。提取标题中的金额并转为数值，同时核对申请人、日期、收款单位和新记录时间；不要把历史同金额记录当作本单。
 
 第一次整页刷新未找到时只允许再整页刷新一次。仍无结果则标记“提交结果未核实”，不要重复提交；后续仍在原销售付款标签中处理其他合同。

@@ -32,10 +32,39 @@ description: 从合同PDF或图片的OCR结果中提取信息，生成符合"装
 
 | 文件类型 | 识别方式 | 说明 |
 |----------|----------|------|
-| **PDF** | 1. 先用 `PyMuPDF (fitz)` 将每页渲染为高清图片（建议 1.5x~2x 缩放，保证文字清晰）；<br>2. 再使用 **Kimi 视觉模型**逐页读取图片并提取文字和表格内容。 | 严禁默认使用本地 PaddleOCR / pytesseract 等低精度 OCR 工具作为首选方案。 |
+| **PDF** | 1. 先用 `PyMuPDF (fitz)` 将每页渲染为高清图片（视觉模型可用时 1.5x~2x 即可；走本地 OCR 方案时用 4x）；<br>2. 再使用 **Kimi 视觉模型**逐页读取图片并提取文字和表格内容。 | 视觉模型可用时不使用本地 OCR 工具作为首选方案；视觉模型不可用时按下方"降级识别方案"执行。 |
 | **图片** | 直接使用 **Kimi 视觉模型**读取原图。 | 若图片模糊或文字过小，可提示用户重新截图或调高分辨率。 |
 
 **核心原则**：视觉模型识别中文表格及复杂排版的准确度远高于传统 OCR 代码方案，尤其是包含多行数字、竖排文字或嵌套单元格的合同表格。
+
+#### 降级识别方案（视觉模型不可用时，2026-11-18 确立）
+
+触发条件：当前模型无图像输入能力，或派出的视觉子代理实际被分配到 DeepSeek 等无视觉模型——**不要空等子代理**，立即切换本方案。仅适用于印刷体合同；手写件必须等视觉模型。
+
+```python
+# 1) 4 倍渲染（低于 2x 小字识别明显变差）
+import fitz
+doc = fitz.open(pdf_path)
+pix = doc[0].get_pixmap(matrix=fitz.Matrix(4, 4))
+pix.save(r'D:\VPS\work_tmp\page.png')
+
+# 2) RapidOCR 全页识别，保留坐标还原列结构（本机已装 rapidocr_onnxruntime）
+from rapidocr_onnxruntime import RapidOCR
+engine = RapidOCR()
+res, _ = engine(img_path)   # res: [[box, text, conf], ...]；conf 可能是 str，格式化前先 float()
+# 按 min(y) 排序得到行，按 min(x) 判断列归属
+
+# 3) 关键单元格裁切放大 3–8 倍 + autocontrast 复核
+#    对象：物料编码、数量、合同编号、金额、收货人电话
+```
+
+交叉校验规则：
+- 同一字段 RapidOCR 与 EasyOCR（`easyocr.Reader(['ch_sim','en'], gpu=False)`）结果一致才采信，不一致的放大再跑。
+- 多行单元格（如使用部门"吉林公司_淀粉十一生产线 / 淀粉十一车间货位"）按 y 坐标合并还原，不能只取第一行。
+- 合同编号栏扫描为空白时，按文件名中的长数字串兜底。
+- 不确定字段在交付时如实标注。
+
+已知差异：RapidOCR 对中文表格更稳；EasyOCR 易把 `1` 识别成 `L`、把 `国`/`2` 混淆、多行单元格合并错行。`paddleocr` 因缺 paddle 后端不可用。
 
 ### Step 1：信息提取
 

@@ -65,6 +65,10 @@ SKIP_TEXTS = {
     '目 录',
 }
 
+# Default unified page margins (Word A4 default), in cm.
+MARGIN_TOP = MARGIN_BOTTOM = 2.54
+MARGIN_LEFT = MARGIN_RIGHT = 3.17
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -173,11 +177,68 @@ def should_skip(text):
     return False
 
 
+def strip_auto_numbering(p):
+    """Remove Word automatic list numbering (w:numPr) from a paragraph.
+
+    Without this, a literal number typed into the text stacks on top of the
+    auto number and the heading renders as e.g. "一、一、主要配置…".
+    """
+    pPr = p._p.pPr
+    if pPr is None:
+        return
+    numPr = pPr.find(qn('w:numPr'))
+    if numPr is not None:
+        pPr.remove(numPr)
+
+
+def unify_margins(doc):
+    """Set the same margins on every section (multi-section docs often differ)."""
+    for section in doc.sections:
+        section.top_margin = Cm(MARGIN_TOP)
+        section.bottom_margin = Cm(MARGIN_BOTTOM)
+        section.left_margin = Cm(MARGIN_LEFT)
+        section.right_margin = Cm(MARGIN_RIGHT)
+
+
+def printable_width_cm(doc):
+    section = doc.sections[-1]
+    return (section.page_width.cm - section.left_margin.cm
+            - section.right_margin.cm)
+
+
+def rescale_table_width(table, max_width_cm):
+    """Scale grid column widths down proportionally if the table is wider
+    than the printable area (prevents squeezed columns and mid-word breaks)."""
+    grid = table._tbl.find(qn('w:tblGrid'))
+    if grid is None:
+        return
+    cols = grid.findall(qn('w:gridCol'))
+    widths = [int(c.get(qn('w:w'))) for c in cols]
+    total_twips = sum(widths)
+    max_twips = int(max_width_cm * 567)
+    if total_twips <= max_twips:
+        return
+    scale = max_twips / total_twips
+    new_widths = [max(int(w * scale), 340) for w in widths]  # >= 0.6 cm floor
+    for col, w in zip(cols, new_widths):
+        col.set(qn('w:w'), str(w))
+    tblPr = table._tbl.tblPr
+    tblW = tblPr.find(qn('w:tblW'))
+    if tblW is None:
+        tblW = OxmlElement('w:tblW')
+        tblPr.append(tblW)
+    tblW.set(qn('w:w'), str(sum(new_widths)))
+    tblW.set(qn('w:type'), 'dxa')
+
+
 # ---------------------------------------------------------------------------
 # Main formatting logic
 # ---------------------------------------------------------------------------
 
 def format_document(doc):
+    unify_margins(doc)
+    max_table_width = printable_width_cm(doc)
+
     current_h2 = current_h3 = current_h4 = None
     step_counter = {}
 
@@ -220,11 +281,13 @@ def format_document(doc):
             else:
                 level_key = current_h4 or current_h3 or current_h2 or 'root'
                 no = get_step_no(level_key)
+                strip_auto_numbering(p)
                 p.text = f'{no}) {body}'
                 style_body(p)
             continue
 
         if ptype == 'alpha':
+            strip_auto_numbering(p)
             p.text = f'{prefix}) {body}'
             style_body(p)
             continue
@@ -255,6 +318,7 @@ def format_document(doc):
 
         # Add missing numbering to a few known headings
         if text == '结构和组成' and current_h3:
+            strip_auto_numbering(p)
             p.text = f'{current_h3}.1 {text}'
             style_heading(p, 'Heading 4')
             update_state(f'{current_h3}.1')
@@ -263,6 +327,7 @@ def format_document(doc):
     # Pass 3: format tables
     # -----------------------------------------------------------------------
     for table in doc.tables:
+        rescale_table_width(table, max_table_width)
         for row_idx, row in enumerate(table.rows):
             for cell in row.cells:
                 # Horizontal alignment: left
@@ -291,14 +356,12 @@ def format_document(doc):
                 set_margin('top', 0.2)
                 set_margin('left', 0.2)
 
-                # First row: bold + gray background
+                # First row: bold only — tables stay black & white by default
+                # (no background shading unless the user explicitly asks).
                 if row_idx == 0:
                     for paragraph in cell.paragraphs:
                         for run in paragraph.runs:
                             run.font.bold = True
-                    shading_elm = OxmlElement('w:shd')
-                    shading_elm.set(qn('w:fill'), 'D9D9D9')
-                    tcPr.append(shading_elm)
 
     return doc
 
